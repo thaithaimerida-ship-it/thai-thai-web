@@ -14,7 +14,7 @@ import CookieBanner from './components/CookieBanner';
 import { trackConversion } from './utils/analytics';
 import { fbqTrack } from './lib/fbpixel';
 
-const ORDER_URL = 'https://www.restaurantlogin.com/api/fb/_y5_p1_j';
+const ORDER_URL = 'https://pedidos.thaithaimerida.com/';
 const WA_URL = 'https://wa.me/529999317457?text=Hola%2C%20quiero%20hacer%20un%20pedido!';
 
 export default function App() {
