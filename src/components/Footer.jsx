@@ -111,7 +111,7 @@ export default function Footer({ onWhatsApp, onOrder, onReserve }) {
             </div>
             <div className="flex items-center gap-3 text-slate-400">
               <Mail size={18} className="text-orange-600 shrink-0" />
-              <a href="mailto:administracion@thaithaimerida.com" className="hover:text-orange-400 transition-colors">administracion@thaithaimerida.com</a>
+              <a href="mailto:administracion@thaithaimerida.com.mx" className="hover:text-orange-400 transition-colors">administracion@thaithaimerida.com.mx</a>
             </div>
             <div className="flex items-center gap-3 text-slate-400">
               <Phone size={18} className="text-orange-600 shrink-0" />
