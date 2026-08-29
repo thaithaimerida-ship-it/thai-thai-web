@@ -96,9 +96,9 @@ export default function Footer({ onWhatsApp, onOrder, onReserve }) {
                 }}
                 className="hover:text-orange-400 transition-colors"
               >
-                Calle 30 No. 351 Col. Emiliano Zapata Norte
+                Calle 30 #351 x 37 Col. Emiliano Zapata Norte
                 <br />
-                Mérida, Yucatán CP 97305
+                Mérida, Yucatán CP 97129
               </a>
             </div>
             <div className="flex items-start gap-3 text-slate-400">
