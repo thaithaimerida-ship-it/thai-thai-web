@@ -58,46 +58,65 @@
     {
       "@context": "https://schema.org",
       "@type": "Restaurant",
+      "@id": "https://thaithaimerida.com/#restaurant",
       "name": "Thai Thai Mérida",
-      "description": "El único restaurante de cocina tailandesa artesanal en Mérida, Yucatán. Pad Thai, Curry, Som Tam y más con ingredientes frescos.",
-      "url": "https://thaithaimerida.com",
-      "telephone": "+529999317457",
-      "servesCuisine": ["Thai", "Tailandesa", "Asiática"],
+      "description": "El único restaurante tailandés en Mérida con delivery. Cocina tailandesa artesanal hecha desde cero en Mérida, Yucatán.",
+      "url": "https://thaithaimerida.com/",
+      "image": "https://thaithaimerida.com/og-image.jpg",
+      "servesCuisine": ["Tailandesa", "Thai"],
       "priceRange": "$$",
+      "telephone": "+52-999-931-7457",
+      "email": "administracion@thaithaimerida.com.mx",
       "address": {
         "@type": "PostalAddress",
-        "streetAddress": "Calle 30 No. 351",
+        "streetAddress": "Calle 30 #351 x 37",
         "addressLocality": "Mérida",
         "addressRegion": "Yucatán",
-        "postalCode": "97305",
+        "postalCode": "97129",
         "addressCountry": "MX"
       },
       "geo": {
         "@type": "GeoCoordinates",
-        "latitude": 20.9674,
-        "longitude": -89.6237
+        "latitude": 21.008975,
+        "longitude": -89.612689
       },
       "openingHoursSpecification": [
         {
           "@type": "OpeningHoursSpecification",
-          "dayOfWeek": ["Tuesday","Wednesday","Thursday","Friday","Saturday"],
+          "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
           "opens": "12:00",
           "closes": "22:00"
         },
         {
           "@type": "OpeningHoursSpecification",
-          "dayOfWeek": ["Sunday"],
+          "dayOfWeek": "Sunday",
           "opens": "12:00",
           "closes": "19:00"
         }
       ],
-      "menu": "https://thaithaimerida.com/#menu",
-      "hasMap": "https://maps.app.goo.gl/qYaGMBw4PyXAWb8d6",
+      "hasMenu": "https://pedidos.thaithaimerida.com/",
+      "acceptsReservations": "https://wa.me/529999317457",
+      "potentialAction": {
+        "@type": "OrderAction",
+        "target": {
+          "@type": "EntryPoint",
+          "urlTemplate": "https://pedidos.thaithaimerida.com/",
+          "inLanguage": "es-MX",
+          "actionPlatform": [
+            "https://schema.org/DesktopWebPlatform",
+            "https://schema.org/MobileWebPlatform"
+          ]
+        },
+        "deliveryMethod": [
+          "http://purl.org/goodrelations/v1#DeliveryModeOwnFleet",
+          "http://purl.org/goodrelations/v1#DeliveryModePickUp"
+        ]
+      },
       "sameAs": [
-        "https://www.facebook.com/share/1C38SeNyYM",
-        "https://www.instagram.com/thaithaimid"
-      ],
-      "image": "https://thaithaimerida.com/og-image.jpg"
+        "https://www.facebook.com/thaithaimerida",
+        "https://www.instagram.com/thaithaimid",
+        "https://www.tiktok.com/@thaithaimerida"
+      ]
     }
     </script>
 
