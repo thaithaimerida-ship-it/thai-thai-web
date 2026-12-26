@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { ShoppingBag, ChevronRight } from 'lucide-react';
 import { menuItems, categories } from '../data/menuData';
 
-export default function MenuSection({ onOrder }) {
+function dishHref(orderHref, productPath) {
+  if (!productPath) return orderHref;
+  const url = new URL(orderHref);
+  url.pathname = productPath;
+  return url.href;
+}
+
+export default function MenuSection({ orderHref, onOrder }) {
   const [activeCategory, setActiveCategory] = useState('todos');
 
   const filtered =
@@ -29,13 +36,13 @@ export default function MenuSection({ onOrder }) {
             </h2>
             <p className="font-display text-slate-400 text-lg" style={{ fontWeight: 300 }}>Nuestros favoritos</p>
           </div>
-          <button
+          <a href={orderHref} target="_blank" rel="noopener"
             onClick={() => onOrder('menu_cta')}
             className="text-orange-500 font-bold flex items-center gap-2 hover:gap-4 transition-all text-xs tracking-widest uppercase group shrink-0"
           >
             Ver menú completo con precios
             <ChevronRight size={18} className="group-hover:translate-x-1 transition-transform" />
-          </button>
+          </a>
         </div>
 
         {/* Category filters */}
@@ -65,6 +72,7 @@ export default function MenuSection({ onOrder }) {
               {/* Image */}
               <div className="relative aspect-[4/3] overflow-hidden">
                 <img
+                  loading="lazy"
                   src={item.img}
                   alt={item.name}
                   className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-700"
@@ -84,12 +92,12 @@ export default function MenuSection({ onOrder }) {
                 <p className="text-slate-400 text-xs leading-relaxed flex-grow mb-5">
                   {item.desc}
                 </p>
-                <button
+                <a href={dishHref(orderHref, item.productPath)} target="_blank" rel="noopener"
                   onClick={() => onOrder(`item_${item.name}`)}
                   className="w-full py-3 rounded-xl bg-zinc-800/80 text-white font-bold group-hover:bg-orange-700 transition-all duration-300 flex items-center justify-center gap-2 text-[10px] uppercase tracking-widest border border-white/5 group-hover:border-orange-500"
                 >
                   <ShoppingBag size={14} /> Pedir ahora
-                </button>
+                </a>
               </div>
             </div>
           ))}

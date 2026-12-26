@@ -3,7 +3,7 @@ import { MapPin, Clock, Mail, Phone, MessageCircle, Facebook, Instagram, Calenda
 import { trackConversion } from '../utils/analytics';
 import { fbqTrack } from '../lib/fbpixel';
 
-export default function Footer({ onWhatsApp, onOrder, onReserve }) {
+export default function Footer({ orderHref, onWhatsApp, onOrder, onReserve }) {
   return (
     <footer className="bg-zinc-950 border-t border-white/8">
       {/* CTA band */}
@@ -22,12 +22,12 @@ export default function Footer({ onWhatsApp, onOrder, onReserve }) {
 
           {/* Botones */}
           <div className="flex flex-row gap-3 shrink-0">
-            <button
+            <a href={orderHref} target="_blank" rel="noopener"
               onClick={() => onOrder('footer_cta')}
               className="group bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white border border-white/25 font-bold px-6 py-3 rounded-xl text-[11px] uppercase tracking-widest transition-all duration-300 flex items-center gap-2"
             >
               <ShoppingBag size={14} /> Pedir Online
-            </button>
+            </a>
             <button
               onClick={onReserve}
               className="group bg-zinc-950 hover:bg-zinc-800 text-white font-black px-6 py-3 rounded-xl text-[11px] uppercase tracking-widest transition-all duration-300 flex items-center gap-2 shadow-lg shadow-black/40"
@@ -131,12 +131,12 @@ export default function Footer({ onWhatsApp, onOrder, onReserve }) {
               <MessageCircle size={20} className="text-emerald-500" />
               WhatsApp Directo
             </button>
-            <button
+            <a href={orderHref} target="_blank" rel="noopener"
               onClick={() => onOrder('footer')}
               className="w-full bg-orange-600/10 hover:bg-orange-600/20 border border-orange-600/20 text-orange-500 py-4 rounded-xl font-bold flex items-center justify-center gap-3 transition-all text-sm"
             >
               Ordenar en Línea
-            </button>
+            </a>
             <p className="text-slate-600 text-xs text-center">
               © {new Date().getFullYear()} Thai Thai Mérida. Todos los derechos reservados.
             </p>

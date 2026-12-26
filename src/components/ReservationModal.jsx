@@ -5,7 +5,116 @@ import { API_BASE_URL } from '../config/api';
 
 const BACKEND_URL = API_BASE_URL;
 
-const WA_RESTAURANT = '529999317457';
+const ATTEMPT_KEY = 'thai-thai-reservation-attempt-v1';
+
+// This marker prevents a blind resend after a lost response or page reload.
+// Its opaque key recovers the durable server claim. Never store contact data.
+const readAttempt = () => {
+  try {
+    const raw = window.localStorage.getItem(ATTEMPT_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (typeof saved.attemptKey === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(saved.attemptKey)) {
+      return { status: 'uncertain', attemptKey: saved.attemptKey, guestsCount: saved.guestsCount, hasSpecialOccasion: saved.hasSpecialOccasion };
+    }
+    return { status: 'uncertain' };
+  } catch {
+    return { status: 'uncertain' };
+  }
+};
+
+
+const requestJson = async (url, options) => {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      (async () => {
+        const response = await fetch(url, { ...options, signal: controller.signal });
+        return { response, result: await response.json() };
+      })(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => { controller.abort(); reject(new Error('Response timeout')); }, 25000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const isConfirmed = (response, result) => response.ok && result.status === 'success' &&
+  result.persisted === true && result.confirmed === true && result.confirmation_status === 'confirmed' &&
+  typeof result.confirmed_at === 'string' && !!result.confirmed_at &&
+  typeof result.reservation_id === 'string' && !!result.reservation_id.trim() &&
+  typeof result.reservation?.name === 'string' && !!result.reservation.name.trim() &&
+  /^\d{4}-\d{2}-\d{2}$/.test(result.reservation?.date || '') &&
+  /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(result.reservation?.time || '') &&
+  /^(?:[2-9]|1[0-5]|15\+)$/.test(result.reservation?.guests || '');
+
+const reservationDate = (date) => new Intl.DateTimeFormat('es-MX', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Mexico_City',
+}).format(new Date(`${date}T12:00:00-06:00`));
+
+const todayInMerida = () => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'America/Mexico_City',
+  }).formatToParts(new Date());
+  const value = (type) => parts.find((part) => part.type === type).value;
+  return `${value('year')}-${value('month')}-${value('day')}`;
+};
+
+const serverTime = (hours) => Date.parse(hours.server_now) + Math.max(0, performance.now() - hours.fetchedAt);
+
+const reservationClock = (hours) => {
+  const now = new Date(serverTime(hours));
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    hourCycle: 'h23', timeZone: hours.timezone,
+  }).formatToParts(now);
+  const part = (type) => parts.find((value) => value.type === type).value;
+  return { date: `${part('year')}-${part('month')}-${part('day')}`, time: `${part('hour')}:${part('minute')}` };
+};
+
+const reservationWindows = (hours, date) => {
+  if (!hours || !/^\d{4}-\d{2}-\d{2}$/.test(date) || hours.closed_dates?.includes(date)) return [];
+  const day = new Date(`${date}T12:00:00Z`);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date) return [];
+  return hours.weekly[String((day.getUTCDay() + 6) % 7)] || [];
+};
+
+const SLOT_MINUTES = 15;
+const reservationOptions = (hours, date, clock) => {
+  if (!clock || date < clock.date) return [];
+  const times = new Set();
+  const toMinutes = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+  for (const { start, last } of reservationWindows(hours, date)) {
+    for (let n = toMinutes(start); n <= toMinutes(last); n += SLOT_MINUTES) {
+      const time = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+      if (date !== clock.date || time > clock.time) times.add(time);
+    }
+  }
+  return [...times].sort();
+};
+
+const displayTime = (time) => {
+  const hour = Number(time.slice(0, 2));
+  return `${hour % 12 || 12}:${time.slice(3)} ${hour < 12 ? 'a. m.' : 'p. m.'}`;
+};
+
+const reservationTimeError = (hours, date, time) => {
+  if (!hours) return 'No pudimos consultar los horarios de reserva. Intenta más tarde.';
+  const clock = reservationClock(hours);
+  if (!date || date < clock.date) return 'Selecciona una fecha vigente';
+  if (hours.closed_dates?.includes(date)) return 'Cerrado por día festivo. Elige otra fecha.';
+  const windows = reservationWindows(hours, date);
+  if (!windows.length) return 'No hay horarios de reserva para ese día. Elige otra fecha.';
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ||
+      !windows.some((window) => window.start <= time && time <= window.last)) {
+    return 'Elige una hora dentro de los horarios de reserva de ese día';
+  }
+  if (date === clock.date && time <= clock.time) return 'Esa hora ya pasó. Elige una hora posterior o una nueva fecha';
+  return '';
+};
 
 const COUNTRIES = [
   { flag: '🇲🇽', name: 'México',               code: '52'  },
@@ -74,7 +183,7 @@ const initialState = {
   countryCode: '52',
   phone: '',
   date: '',
-  time: '14:00',
+  time: '',
   guests: '2',
   occasion: '',
 };
@@ -82,13 +191,60 @@ const initialState = {
 export default function ReservationModal({ isOpen, onClose }) {
   const [form, setForm] = useState(initialState);
   const [phoneError, setPhoneError] = useState('');
-  const [success, setSuccess] = useState(false);
-  const [clientWaUrl, setClientWaUrl] = useState('');
-  const [restaurantWaUrl, setRestaurantWaUrl] = useState('');
+  const [attempt, setAttempt] = useState(readAttempt);
+  const [submitError, setSubmitError] = useState('');
+  const [hours, setHours] = useState(null);
+  const [hoursError, setHoursError] = useState('');
+  const [, refreshClock] = useState(0);
+  const inFlightRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [countryOpen, setCountryOpen] = useState(false);
   const countryRef = useRef(null);
   const detectedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setHours(null);
+    setHoursError('');
+    requestJson(`${BACKEND_URL}/reservations/hours`, { method: 'GET' })
+      .then(({ response, result }) => {
+        if (!response.ok || result.version !== 1 || result.timezone !== 'America/Mexico_City' ||
+            !Number.isFinite(Date.parse(result.server_now)) ||
+            (result.closed_dates !== undefined && (!Array.isArray(result.closed_dates) ||
+              !result.closed_dates.every((day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)))) ||
+            !Array.from({ length: 7 }, (_, day) => String(day)).every((day) =>
+              Array.isArray(result.weekly?.[day]) && result.weekly[day].every((window) =>
+                ['start', 'last'].every((key) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(window[key] || '')) &&
+                window.start <= window.last))) throw new Error('Reservation hours unavailable');
+        if (!cancelled) setHours({ ...result, fetchedAt: performance.now() });
+      })
+      .catch(() => {
+        if (!cancelled) setHoursError('No pudimos consultar los horarios de reserva. Intenta más tarde.');
+      });
+    return () => { cancelled = true; };
+  }, [isOpen]);
+
+  // Mantener la lista al día mientras el formulario está abierto, sin consultar de nuevo el servidor.
+  useEffect(() => {
+    if (!isOpen || !hours || !form.date) return;
+    let timer;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      const interval = SLOT_MINUTES * 60 * 1000;
+      timer = window.setTimeout(refresh, interval - serverTime(hours) % interval + 10);
+    };
+    const refresh = () => {
+      refreshClock((v) => v + 1);
+      schedule();
+    };
+    schedule();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [isOpen, hours, form.date]);
 
   // Cerrar dropdown de país al hacer clic afuera
   useEffect(() => {
@@ -120,18 +276,24 @@ export default function ReservationModal({ isOpen, onClose }) {
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
+      if (!inFlightRef.current) {
+        const saved = readAttempt();
+        setAttempt(saved);
+        if (saved?.attemptKey) verifyAttempt(saved);
+      }
     } else {
       document.body.style.overflow = '';
-      setForm(initialState);
-      setPhoneError('');
-      setSuccess(false);
-      setClientWaUrl('');
-      setRestaurantWaUrl('');
     }
     return () => { document.body.style.overflow = ''; };
   }, [isOpen]);
 
   const handleChange = (field) => (e) => {
+    if (field === 'date') {
+      const date = e.target.value;
+      const time = form.time && !reservationTimeError(hours, date, form.time) ? form.time : '';
+      setForm((prev) => ({ ...prev, date, time }));
+      return;
+    }
     if (field === 'phone') {
       const digits = e.target.value.replace(/\D/g, '');
       setForm((prev) => ({ ...prev, phone: digits }));
@@ -141,80 +303,212 @@ export default function ReservationModal({ isOpen, onClose }) {
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
   };
 
-  const selectedCountry = COUNTRIES.find((c) => c.code === form.countryCode) || COUNTRIES[0];
   const fullPhone = `${form.countryCode}${form.phone}`;
+
+  const acknowledge = (result, pending) => {
+    const accepted = {
+      status: 'confirmed', reservationId: result.reservation_id, attemptKey: pending.attemptKey,
+      guestsCount: pending.guestsCount, hasSpecialOccasion: pending.hasSpecialOccasion,
+      reservation: result.reservation,
+      customerEmailSent: result.notifications?.customer_email === 'accepted',
+    };
+    setAttempt(accepted);
+    setSubmitError('');
+    try {
+      window.localStorage.setItem(ATTEMPT_KEY, JSON.stringify({
+        status: 'verified', attemptKey: pending.attemptKey, reservationId: result.reservation_id,
+        guestsCount: pending.guestsCount, hasSpecialOccasion: pending.hasSpecialOccasion,
+      }));
+    } catch { /* A storage failure cannot undo durable confirmation. */ }
+
+    // Mark before analytics to avoid a second emission on recovery or reload.
+    try {
+      const conversionKey = `thai-thai-reservation-conversion-v1:${result.reservation_id}`;
+      if (window.localStorage.getItem(conversionKey)) return;
+      window.localStorage.setItem(conversionKey, 'recorded');
+      Promise.resolve(trackConversion('reserva_completada', {
+        reservation_id: result.reservation_id,
+        numero_personas: pending.guestsCount || parseInt(form.guests) || 2,
+        tiene_ocasion_especial: pending.hasSpecialOccasion ?? !!form.occasion,
+        value: 855,
+      })).catch(() => {});
+    } catch { /* Confirmation remains valid even if analytics is unavailable. */ }
+  };
+
+  const recoverAttempt = async (pending) => {
+    if (!pending.attemptKey) return;
+    try {
+      const { response, result } = await requestJson(`${BACKEND_URL}/reservations/status`, {
+        method: 'GET', headers: { 'Idempotency-Key': pending.attemptKey },
+      });
+      if (isConfirmed(response, result)) {
+        acknowledge(result, pending);
+      } else if ((response.status === 404 && result.status === 'not_found' ||
+                  response.ok && result.status === 'pending') && result.retry_safe_with_same_key === true &&
+                 pending.status !== 'confirmed') {
+        setAttempt({ status: 'retry_ready', attemptKey: pending.attemptKey });
+        setSubmitError('Puedes continuar con los mismos datos. Conservaremos este intento para evitar duplicados.');
+      } else {
+        throw new Error('Status unavailable');
+      }
+    } catch {
+      setAttempt(pending);
+    }
+  };
+
+  const verifyAttempt = async (pending) => {
+    if (inFlightRef.current || !pending?.attemptKey) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    try { await recoverAttempt(pending); }
+    finally { inFlightRef.current = false; setLoading(false); }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const err = validatePhone(form.phone, form.countryCode);
-    if (err) {
-      setPhoneError(err);
+    if (inFlightRef.current) return;
+    const saved = readAttempt();
+    if (saved && (!attempt || saved.attemptKey !== attempt.attemptKey)) {
+      setAttempt(saved);
+      if (saved.attemptKey) await verifyAttempt(saved);
       return;
     }
+    if (attempt && attempt.status !== 'retry_ready') return;
+    const err = validatePhone(form.phone, form.countryCode);
+    if (err) { setPhoneError(err); return; }
+    const timeError = reservationTimeError(hours, form.date, form.time);
+    if (timeError) { setSubmitError(timeError); return; }
 
+    inFlightRef.current = true;
+    setSubmitError('');
+    let pending;
+    try {
+      const attemptKey = attempt?.attemptKey || crypto.randomUUID();
+      pending = { status: 'uncertain', attemptKey, startedAt: new Date().toISOString(),
+        guestsCount: parseInt(form.guests) || 2, hasSpecialOccasion: !!form.occasion };
+      // Recovery stores only an opaque key, never contact data or the form payload.
+      window.localStorage.setItem(ATTEMPT_KEY, JSON.stringify(pending));
+    } catch {
+      setAttempt({ status: 'storage_unavailable' });
+      inFlightRef.current = false;
+      return;
+    }
+    setAttempt(pending);
     setLoading(true);
+    try {
+      const { response, result } = await requestJson(`${BACKEND_URL}/reservations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': pending.attemptKey },
+        body: JSON.stringify({
+          name: form.name, email: form.email, phone: `+${fullPhone}`,
+          date: form.date, time: form.time, guests: form.guests,
+          occasion: form.occasion || null,
+        }),
+      });
+      if (response.status === 422) {
+        setAttempt({ status: 'retry_ready', attemptKey: pending.attemptKey });
+        setSubmitError(typeof result.detail === 'string' ? result.detail : 'Revisa la fecha, hora y número de personas de tu reserva.');
+        return;
+      }
+      if (!isConfirmed(response, result)) throw new Error('Confirmation not acknowledged');
+      acknowledge(result, pending);
+    } catch {
+      // A lost response is resolved by a read, never by a blind second POST.
+      await recoverAttempt(pending);
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  };
 
-    // Guardar en BD y tracking en background (no bloquea nada)
-    fetch(`${BACKEND_URL}/reservations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: form.name,
-        email: form.email,
-        phone: `+${fullPhone}`,
-        date: form.date,
-        time: form.time,
-        guests: form.guests,
-        occasion: form.occasion || null,
-      }),
-    }).catch(() => {});
-
-    // 4. Tracking GA4
-    trackConversion('reserva_completada', {
-      numero_personas: parseInt(form.guests) || 2,
-      tiene_ocasion_especial: !!form.occasion,
-      value: 855,
-    });
-
-    setLoading(false);
-    setSuccess(true);
-    setTimeout(() => onClose(), 3000);
+  const handleClose = () => {
+    if (attempt?.status === 'confirmed' && !inFlightRef.current) {
+      try {
+        window.localStorage.removeItem(ATTEMPT_KEY);
+        setAttempt(null);
+        setForm(initialState);
+        setPhoneError('');
+        setSubmitError('');
+      } catch { /* Retain the recovery marker if this browser cannot clear it. */ }
+    }
+    onClose();
   };
 
   if (!isOpen) return null;
 
+  const clock = hours ? reservationClock(hours) : null;
+  const closedDate = hours?.closed_dates?.includes(form.date) === true;
+  const windows = reservationWindows(hours, form.date);
+  const options = reservationOptions(hours, form.date, clock);
+  const selectedTime = options.includes(form.time) ? form.time : '';
+  const timeHint = !form.date ? 'Elige la fecha' : hoursError ? 'Sin información' :
+    !hours ? 'Cargando…' : !options.length ? 'Sin horarios' : 'Elige la hora';
+
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md"
+      onClick={(e) => e.target === e.currentTarget && handleClose()}
     >
-      <div className="bg-zinc-900 border border-white/10 rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl shadow-black/50 animate-fade-up">
+      <div role="dialog" aria-label="Reserva tu mesa" className="reservation-panel bg-zinc-900 border border-white/10 rounded-3xl sm:rounded-[2rem] w-full max-w-md min-w-0 max-h-full overflow-y-auto overscroll-contain shadow-2xl shadow-black/50 animate-fade-up">
         {/* Header */}
-        <div className="flex justify-between items-center px-6 py-5 border-b border-white/6 bg-zinc-950/50">
+        {!attempt || attempt.status === 'retry_ready' ? <div className="sticky top-0 z-10 flex justify-between items-center px-4 py-3 sm:px-6 sm:py-5 border-b border-white/6 bg-zinc-950">
           <div>
             <p className="text-orange-400 font-bold text-[10px] uppercase tracking-widest mb-1">¿Festejas algo especial?</p>
-            <h3 className="font-display text-2xl text-white">Reserva tu mesa</h3>
+            <h3 className="font-display text-xl sm:text-2xl text-white">Reserva tu mesa</h3>
           </div>
           <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white hover:bg-white/10 p-2 rounded-xl transition-all"
+            onClick={handleClose}
+            className="shrink-0 flex items-center justify-center min-w-11 min-h-11 text-slate-400 hover:text-white hover:bg-white/10 p-2 rounded-xl transition-all"
             aria-label="Cerrar"
           >
             <X size={22} />
           </button>
-        </div>
+        </div> : null}
 
-        {/* Success state */}
-        {success ? (
-          <div className="p-12 flex flex-col items-center justify-center gap-4 text-center">
+        {loading && attempt?.status !== 'confirmed' ? (
+          <div role="status" className="p-8 text-center space-y-4 text-slate-300">
+            <p className="font-display text-xl text-white">Confirmando tu reserva...</p>
+            <p className="text-sm">Puedes cerrar esta ventana y volver para consultar el resultado.</p>
+            <button type="button" onClick={handleClose} className="text-orange-400 underline">Cerrar</button>
+          </div>
+        ) : attempt?.status === 'confirmed' ? (
+          <div role="status" className="p-8 flex flex-col items-center justify-center gap-4 text-center">
             <div className="w-16 h-16 rounded-full bg-emerald-600/15 flex items-center justify-center">
               <CheckCircle size={36} className="text-emerald-400" />
             </div>
-            <h4 className="font-display text-xl text-white">¡Reservación confirmada!</h4>
-            <p className="font-serif italic text-slate-400 text-sm">Revisa tu correo electrónico.</p>
+            <h4 className="font-display text-2xl text-white">¡Tu reserva está confirmada!</h4>
+            <dl className="w-full rounded-2xl bg-zinc-950/60 p-5 text-left space-y-3 text-sm">
+              {[
+                ['Nombre', attempt.reservation.name],
+                ['Fecha', reservationDate(attempt.reservation.date)],
+                ['Hora', attempt.reservation.time],
+                ['Personas', attempt.reservation.guests === '15+' ? '15 o más personas' : `${attempt.reservation.guests} personas`],
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between items-start gap-4">
+                  <dt className="text-slate-400">{label}</dt>
+                  <dd className="text-white text-right break-words min-w-0">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-slate-300 text-sm">{attempt.customerEmailSent
+              ? 'Te enviamos los detalles a tu correo. ¡Te esperamos en Thai Thai!'
+              : '¡Te esperamos en Thai Thai!'}</p>
+            <button type="button" onClick={handleClose} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl transition-colors">Cerrar</button>
+          </div>
+        ) : attempt?.status === 'storage_unavailable' ? (
+          <div role="alert" className="p-8 text-center space-y-4">
+            <h4 className="font-display text-xl text-white">La reserva no se envió</h4>
+            <p className="text-slate-300 text-sm">No pudimos preparar el envío en este navegador. Cierra esta ventana y vuelve a intentarlo.</p>
+            <button type="button" onClick={handleClose} className="text-orange-400 underline">Cerrar</button>
+          </div>
+        ) : attempt && attempt.status !== 'retry_ready' ? (
+          <div role="alert" className="p-8 text-center space-y-4">
+            <h4 className="font-display text-xl text-white">No pudimos confirmar tu reserva</h4>
+            <p className="text-slate-300 text-sm">Conservamos este intento para evitar duplicados. Cierra esta ventana y vuelve a abrirla para consultar el resultado.</p>
+            <button type="button" onClick={handleClose} className="text-orange-400 underline">Cerrar</button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <form onSubmit={handleSubmit} className="p-4 space-y-3 sm:p-6 sm:space-y-4">
             {/* 1. Nombre */}
             <div className="relative">
               <User size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -241,7 +535,7 @@ export default function ReservationModal({ isOpen, onClose }) {
                   className="w-full bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-11 pr-4 py-4 text-white placeholder-slate-500 outline-none transition-colors text-sm"
                 />
               </div>
-              <p className="text-slate-500 text-xs mt-1.5 pl-1">Te enviaremos la confirmación de tu reserva a este correo</p>
+              <p className="text-slate-500 text-xs mt-1.5 pl-1">Deja un correo de contacto para tu solicitud</p>
             </div>
 
             {/* 3. Teléfono con selector de país */}
@@ -252,8 +546,9 @@ export default function ReservationModal({ isOpen, onClose }) {
                   <button
                     type="button"
                     onClick={() => setCountryOpen((o) => !o)}
-                    className="flex items-center gap-1.5 px-3 py-4 text-white text-sm border-r border-white/8 hover:bg-white/5 transition-colors rounded-l-xl"
-                    style={{ minWidth: '110px' }}
+                    aria-label={`Código de país +${form.countryCode}`}
+                    aria-expanded={countryOpen}
+                    className="flex items-center gap-1.5 px-2 py-3 sm:px-3 sm:py-4 sm:min-w-[110px] text-white text-sm border-r border-white/8 hover:bg-white/5 transition-colors rounded-l-xl"
                   >
                     <span className="text-base leading-none">
                       {COUNTRIES.find((c) => c.code === form.countryCode)?.flag ?? '🌐'}
@@ -266,7 +561,7 @@ export default function ReservationModal({ isOpen, onClose }) {
 
                   {/* Lista desplegable */}
                   {countryOpen && (
-                    <div className="absolute left-0 top-full mt-1 z-[200] w-64 bg-zinc-800 border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-60">
+                    <div className="absolute left-0 top-full mt-1 z-[1] w-64 max-w-[calc(100vw-3.5rem)] bg-zinc-800 border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-60">
                       {COUNTRIES.map((c, i) => (
                         <button
                           key={i}
@@ -292,11 +587,12 @@ export default function ReservationModal({ isOpen, onClose }) {
                   required
                   type="tel"
                   inputMode="numeric"
-                  placeholder="Número de teléfono"
+                  placeholder="Teléfono"
+                  aria-label="Número de teléfono"
                   value={form.phone}
                   onChange={handleChange('phone')}
                   maxLength={15}
-                  className="flex-1 bg-transparent pl-4 pr-4 py-4 text-white placeholder-slate-500 outline-none text-sm"
+                  className="flex-1 min-w-0 bg-transparent px-2 sm:px-4 py-4 text-white placeholder-slate-500 outline-none text-sm"
                 />
               </div>
               {phoneError ? (
@@ -309,34 +605,45 @@ export default function ReservationModal({ isOpen, onClose }) {
             </div>
 
             {/* 3 & 4. Fecha y Hora */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="reservation-schedule relative min-w-0">
                 <CalendarDays size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+                <span className="absolute left-10 top-1/2 -translate-y-1/2 text-sm text-slate-300 pointer-events-none sm:sr-only">Fecha</span>
                 <input
                   required
                   type="date"
                   value={form.date}
                   onChange={handleChange('date')}
-                  min={new Date().toISOString().split('T')[0]}
+                  min={clock?.date || todayInMerida()}
                   className="w-full bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-11 pr-3 py-4 text-white outline-none transition-colors text-sm"
                 />
-              </div>
-              <div className="relative">
+              </label>
+              <label className="reservation-schedule relative min-w-0">
                 <Clock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                <input
+                <span className="absolute left-10 top-1/2 -translate-y-1/2 text-sm text-slate-300 pointer-events-none sm:sr-only">Hora</span>
+                <select
                   required
-                  type="time"
-                  value={form.time}
+                  aria-label="Hora"
+                  disabled={!options.length}
+                  value={selectedTime}
                   onChange={handleChange('time')}
-                  className="w-full bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-11 pr-3 py-4 text-white outline-none transition-colors text-sm"
-                />
-              </div>
+                  className="w-full appearance-none cursor-pointer disabled:cursor-default bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-10 pr-6 py-4 text-white disabled:text-slate-400 outline-none transition-colors text-sm"
+                >
+                  <option value="" disabled>{timeHint}</option>
+                  {options.map((time) => <option key={time} value={time}>{displayTime(time)}</option>)}
+                </select>
+                <ChevronDown aria-hidden="true" size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              </label>
             </div>
+            {form.date && hours && <p role="status" className="text-slate-500 text-xs pl-1">{options.length
+              ? `Horarios de reserva: ${windows.map((window) => `${displayTime(window.start)} – ${displayTime(window.last)}`).join(', ')}`
+              : closedDate ? 'Cerrado por día festivo. Elige otra fecha.' : 'No quedan horarios para ese día. Elige otra fecha.'}</p>}
 
             {/* 5. Número de personas */}
             <div className="relative">
               <Users size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
               <select
+                aria-label="Número de personas"
                 value={form.guests}
                 onChange={handleChange('guests')}
                 className="w-full bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-11 pr-4 py-4 text-white outline-none transition-colors text-sm appearance-none cursor-pointer"
@@ -352,24 +659,26 @@ export default function ReservationModal({ isOpen, onClose }) {
             <div className="relative">
               <Sparkles size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
               <select
+                aria-label="Ocasión (opcional)"
                 value={form.occasion}
                 onChange={handleChange('occasion')}
                 className="w-full bg-zinc-950 border border-white/8 hover:border-white/15 focus:border-orange-600/50 rounded-xl pl-11 pr-4 py-4 text-white outline-none transition-colors text-sm appearance-none cursor-pointer"
               >
-                <option value="" disabled>Selecciona una ocasión (opcional)</option>
+                <option value="" disabled>Ocasión (opcional)</option>
                 {occasions.map((o) => (
                   <option key={o} value={o}>{o}</option>
                 ))}
               </select>
             </div>
 
+            {(submitError || hoursError) && <p role="status" className="text-amber-300 text-sm">{submitError || hoursError}</p>}
             {/* Submit */}
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !selectedTime}
               className="w-full bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed text-white font-black py-4 rounded-xl flex items-center justify-center gap-3 uppercase text-xs tracking-widest transition-all duration-300 shadow-lg shadow-emerald-900/30 mt-2"
             >
-              {loading ? 'Confirmando...' : 'Confirmar Reserva'}
+              {loading ? 'Enviando...' : 'Solicitar reserva'}
             </button>
           </form>
         )}

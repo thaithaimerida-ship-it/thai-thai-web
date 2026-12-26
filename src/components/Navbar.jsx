@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CalendarDays, MessageCircle, ShoppingBag, Menu as MenuIcon, X } from 'lucide-react';
 
-export default function Navbar({ onReserve, onOrder, onWhatsApp }) {
+export default function Navbar({ orderHref, homeHref, onReserve, onOrder, onWhatsApp }) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -28,7 +28,7 @@ export default function Navbar({ onReserve, onOrder, onWhatsApp }) {
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex justify-between items-center">
           {/* Logo */}
-          <a href="/" aria-label="Thai Thai Mérida">
+          <a href={homeHref} aria-label="Thai Thai Mérida">
             <img
               src="./logo.png"
               className="h-20 w-auto object-contain invert brightness-0 transition-all duration-300 hover:opacity-80"
@@ -60,12 +60,12 @@ export default function Navbar({ onReserve, onOrder, onWhatsApp }) {
             >
               <MessageCircle size={16} /> WhatsApp
             </button>
-            <button
+            <a href={orderHref} target="_blank" rel="noopener"
               onClick={() => onOrder('navbar')}
               className="bg-orange-700 hover:bg-orange-600 text-white px-6 py-2.5 rounded-full font-bold text-sm flex items-center gap-2 transition-all duration-300 shadow-lg shadow-orange-900/40 animate-glow-pulse"
             >
               <ShoppingBag size={16} /> Pedir Online
-            </button>
+            </a>
           </div>
 
           {/* Mobile hamburger */}
@@ -105,12 +105,12 @@ export default function Navbar({ onReserve, onOrder, onWhatsApp }) {
           >
             <MessageCircle size={24} /> WhatsApp
           </button>
-          <button
+          <a href={orderHref} target="_blank" rel="noopener"
             onClick={() => { setMenuOpen(false); onOrder('mobile_menu'); }}
             className="mt-6 w-full bg-orange-700 text-white py-5 rounded-2xl font-black text-lg flex items-center justify-center gap-3"
           >
             <ShoppingBag size={22} /> Pedir en Línea
-          </button>
+          </a>
         </div>
       </div>
     </>
