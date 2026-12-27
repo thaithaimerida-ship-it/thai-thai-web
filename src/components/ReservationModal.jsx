@@ -7,12 +7,28 @@ const BACKEND_URL = API_BASE_URL;
 
 const ATTEMPT_KEY = 'thai-thai-reservation-attempt-v1';
 
+function ReservationHelp({ checkFirst = false }) {
+  const message = checkFirst
+    ? 'Hola, intenté reservar una mesa en Thai Thai. ¿Pueden revisar si ya se registró mi reserva antes de hacer otra?'
+    : 'Hola, necesito ayuda para consultar horarios y reservar una mesa en Thai Thai.';
+  return (
+    <a
+      href={`https://wa.me/529999317457?text=${encodeURIComponent(message)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center justify-center min-h-11 rounded-xl border border-emerald-400/50 px-3 py-2 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/10"
+    >
+      Consultar por WhatsApp
+    </a>
+  );
+}
+
 // This marker prevents a blind resend after a lost response or page reload.
 // Its opaque key recovers the durable server claim. Never store contact data.
 const readAttempt = () => {
   try {
     const raw = window.localStorage.getItem(ATTEMPT_KEY);
-    if (!raw) return null;
+    if (raw === null) return null;
     const saved = JSON.parse(raw);
     if (typeof saved.attemptKey === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(saved.attemptKey)) {
       return { status: 'uncertain', attemptKey: saved.attemptKey, guestsCount: saved.guestsCount, hasSpecialOccasion: saved.hasSpecialOccasion };
@@ -195,6 +211,7 @@ export default function ReservationModal({ isOpen, onClose }) {
   const [submitError, setSubmitError] = useState('');
   const [hours, setHours] = useState(null);
   const [hoursError, setHoursError] = useState('');
+  const [hoursRetry, setHoursRetry] = useState(0);
   const [, refreshClock] = useState(0);
   const inFlightRef = useRef(false);
   const [loading, setLoading] = useState(false);
@@ -219,10 +236,10 @@ export default function ReservationModal({ isOpen, onClose }) {
         if (!cancelled) setHours({ ...result, fetchedAt: performance.now() });
       })
       .catch(() => {
-        if (!cancelled) setHoursError('No pudimos consultar los horarios de reserva. Intenta más tarde.');
+        if (!cancelled) setHoursError('No pudimos cargar los horarios.');
       });
     return () => { cancelled = true; };
-  }, [isOpen]);
+  }, [isOpen, hoursRetry]);
 
   // Mantener la lista al día mientras el formulario está abierto, sin consultar de nuevo el servidor.
   useEffect(() => {
@@ -370,7 +387,11 @@ export default function ReservationModal({ isOpen, onClose }) {
       pending = { status: 'uncertain', attemptKey, startedAt: new Date().toISOString(),
         guestsCount: parseInt(form.guests) || 2, hasSpecialOccasion: !!form.occasion };
       // Recovery stores only an opaque key, never contact data or the form payload.
-      window.localStorage.setItem(ATTEMPT_KEY, JSON.stringify(pending));
+      const marker = JSON.stringify(pending);
+      window.localStorage.setItem(ATTEMPT_KEY, marker);
+      if (window.localStorage.getItem(ATTEMPT_KEY) !== marker) {
+        throw new Error('Reservation attempt was not saved');
+      }
     } catch {
       setAttempt({ status: 'storage_unavailable' });
       inFlightRef.current = false;
@@ -481,13 +502,23 @@ export default function ReservationModal({ isOpen, onClose }) {
         ) : attempt?.status === 'storage_unavailable' ? (
           <div role="alert" className="p-8 text-center space-y-4">
             <h4 className="font-display text-xl text-white">La reserva no se envió</h4>
-            <p className="text-slate-300 text-sm">No pudimos preparar el envío en este navegador. Cierra esta ventana y vuelve a intentarlo.</p>
+            <p className="text-slate-300 text-sm">Tu navegador no pudo guardar el intento. Podemos ayudarte a reservar por WhatsApp.</p>
+            <ReservationHelp />
             <button type="button" onClick={handleClose} className="text-orange-400 underline">Cerrar</button>
           </div>
         ) : attempt && attempt.status !== 'retry_ready' ? (
           <div role="alert" className="p-8 text-center space-y-4">
             <h4 className="font-display text-xl text-white">No pudimos confirmar tu reserva</h4>
-            <p className="text-slate-300 text-sm">Conservamos este intento para evitar duplicados. Cierra esta ventana y vuelve a abrirla para consultar el resultado.</p>
+            <p className="text-slate-300 text-sm">{attempt.attemptKey
+              ? 'Tu solicitud podría estar registrada. Consulta su estado antes de hacer otra reserva.'
+              : 'Este navegador no permite comprobar si hay una reserva previa. Escríbenos para verificarla o reservar tu mesa.'}</p>
+            {attempt.attemptKey && (
+              <button type="button" onClick={() => verifyAttempt(attempt)}
+                className="w-full min-h-11 rounded-xl bg-orange-400 text-zinc-950 text-sm font-bold">
+                Consultar estado
+              </button>
+            )}
+            <ReservationHelp checkFirst />
             <button type="button" onClick={handleClose} className="text-orange-400 underline">Cerrar</button>
           </div>
         ) : (
@@ -619,6 +650,19 @@ export default function ReservationModal({ isOpen, onClose }) {
                 <ChevronDown aria-hidden="true" size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               </label>
             </div>
+            {hoursError && (
+              <div role="alert" className="rounded-xl border border-amber-300/30 bg-amber-300/5 p-3 space-y-2">
+                <p className="text-sm text-amber-200">{hoursError}</p>
+                <button type="button" onClick={() => {
+                  setHoursError('');
+                  setHoursRetry((count) => count + 1);
+                }} className="w-full min-h-11 rounded-xl bg-orange-400 text-zinc-950 text-sm font-bold">
+                  Volver a consultar horarios
+                </button>
+                <ReservationHelp />
+              </div>
+            )}
+            {hoursRetry > 0 && !hours && !hoursError && <p role="status" className="text-sm text-slate-300">Consultando horarios…</p>}
             {form.date && hours && <p role="status" className="text-slate-500 text-xs pl-1">{options.length
               ? `Horarios de reserva: ${windows.map((window) => `${displayTime(window.start)} – ${displayTime(window.last)}`).join(', ')}`
               : closedDate ? 'Cerrado por día festivo. Elige otra fecha.' : 'No quedan horarios para ese día. Elige otra fecha.'}</p>}
@@ -655,7 +699,7 @@ export default function ReservationModal({ isOpen, onClose }) {
               </select>
             </div>
 
-            {(submitError || hoursError) && <p role="status" className="text-amber-300 text-sm">{submitError || hoursError}</p>}
+            {submitError && <p role="status" className="text-amber-300 text-sm">{submitError}</p>}
             {/* Submit */}
             <button
               type="submit"
