@@ -1,13 +1,6 @@
-let initialized = false;
+import { hasConsent } from './cookieConsent';
 
-const hasConsent = () => {
-  if (typeof window === 'undefined') return false;
-  try {
-    return JSON.parse(window.localStorage.getItem('cookie_consent'))?.status === 'granted';
-  } catch {
-    return false;
-  }
-};
+let initialized = false;
 
 export const initializeMetaPixel = () => {
   if (!hasConsent()) return false;

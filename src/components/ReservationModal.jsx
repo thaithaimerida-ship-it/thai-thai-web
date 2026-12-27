@@ -180,7 +180,7 @@ const validatePhone = (digits, countryCode) => {
 const initialState = {
   name: '',
   email: '',
-  countryCode: '52',
+  country: COUNTRIES.find((country) => country.code === '52'),
   phone: '',
   date: '',
   time: '',
@@ -200,7 +200,6 @@ export default function ReservationModal({ isOpen, onClose }) {
   const [loading, setLoading] = useState(false);
   const [countryOpen, setCountryOpen] = useState(false);
   const countryRef = useRef(null);
-  const detectedRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -257,22 +256,6 @@ export default function ReservationModal({ isOpen, onClose }) {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  // Auto-detección de país por IP (solo la primera vez que se abre)
-  useEffect(() => {
-    if (isOpen && !detectedRef.current) {
-      detectedRef.current = true;
-      fetch('https://ipapi.co/json/')
-        .then((r) => r.json())
-        .then((data) => {
-          const raw = (data.country_calling_code || '').replace('+', '');
-          if (raw && COUNTRIES.some((c) => c.code === raw)) {
-            setForm((prev) => ({ ...prev, countryCode: raw }));
-          }
-        })
-        .catch(() => {}); // silencioso — usa México como default
-    }
-  }, [isOpen]);
-
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -297,13 +280,13 @@ export default function ReservationModal({ isOpen, onClose }) {
     if (field === 'phone') {
       const digits = e.target.value.replace(/\D/g, '');
       setForm((prev) => ({ ...prev, phone: digits }));
-      setPhoneError(validatePhone(digits, form.countryCode));
+      setPhoneError(validatePhone(digits, form.country.code));
       return;
     }
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
   };
 
-  const fullPhone = `${form.countryCode}${form.phone}`;
+  const fullPhone = `${form.country.code}${form.phone}`;
 
   const acknowledge = (result, pending) => {
     const accepted = {
@@ -374,7 +357,7 @@ export default function ReservationModal({ isOpen, onClose }) {
       return;
     }
     if (attempt && attempt.status !== 'retry_ready') return;
-    const err = validatePhone(form.phone, form.countryCode);
+    const err = validatePhone(form.phone, form.country.code);
     if (err) { setPhoneError(err); return; }
     const timeError = reservationTimeError(hours, form.date, form.time);
     if (timeError) { setSubmitError(timeError); return; }
@@ -546,15 +529,15 @@ export default function ReservationModal({ isOpen, onClose }) {
                   <button
                     type="button"
                     onClick={() => setCountryOpen((o) => !o)}
-                    aria-label={`Código de país +${form.countryCode}`}
+                    aria-label={`Código de país +${form.country.code}, ${form.country.name}`}
                     aria-expanded={countryOpen}
                     className="flex items-center gap-1.5 px-2 py-3 sm:px-3 sm:py-4 sm:min-w-[110px] text-white text-sm border-r border-white/8 hover:bg-white/5 transition-colors rounded-l-xl"
                   >
                     <span className="text-base leading-none">
-                      {COUNTRIES.find((c) => c.code === form.countryCode)?.flag ?? '🌐'}
+                      {form.country.flag}
                     </span>
                     <span className="font-semibold text-white">
-                      +{form.countryCode}
+                      +{form.country.code}
                     </span>
                     <ChevronDown size={12} className={`text-slate-400 ml-auto transition-transform ${countryOpen ? 'rotate-180' : ''}`} />
                   </button>
@@ -562,16 +545,17 @@ export default function ReservationModal({ isOpen, onClose }) {
                   {/* Lista desplegable */}
                   {countryOpen && (
                     <div className="absolute left-0 top-full mt-1 z-[1] w-64 max-w-[calc(100vw-3.5rem)] bg-zinc-800 border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-60">
-                      {COUNTRIES.map((c, i) => (
+                      {COUNTRIES.map((c) => (
                         <button
-                          key={i}
+                          key={c.name}
                           type="button"
+                          aria-pressed={form.country === c}
                           onClick={() => {
-                            setForm((prev) => ({ ...prev, countryCode: c.code }));
+                            setForm((prev) => ({ ...prev, country: c }));
                             setPhoneError(validatePhone(form.phone, c.code));
                             setCountryOpen(false);
                           }}
-                          className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left hover:bg-white/10 transition-colors ${form.countryCode === c.code ? 'bg-orange-600/20 text-orange-300' : 'text-white'}`}
+                          className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left hover:bg-white/10 transition-colors ${form.country === c ? 'bg-orange-600/20 text-orange-300' : 'text-white'}`}
                         >
                           <span className="text-base">{c.flag}</span>
                           <span className="flex-1 truncate">{c.name}</span>
@@ -599,7 +583,7 @@ export default function ReservationModal({ isOpen, onClose }) {
                 <p className="text-red-400 text-xs mt-1.5 pl-1">{phoneError}</p>
               ) : (
                 <p className="text-slate-500 text-xs mt-1.5 pl-1">
-                  {form.countryCode === '52' ? 'Agrega tu número a 10 dígitos' : 'Ingresa tu número de teléfono'}
+                  {form.country.code === '52' ? 'Agrega tu número a 10 dígitos' : 'Ingresa tu número de teléfono'}
                 </p>
               )}
             </div>
